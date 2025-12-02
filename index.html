@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>Air Jigsaw Puzzle – Hand Skeleton Mode</title>
+
+  <style>
+    * { margin:0; padding:0; box-sizing:border-box; }
+    body {
+      background:#000;
+      font-family:system-ui,sans-serif;
+      overflow:hidden;
+      height:100vh;
+      display:flex;
+      flex-direction:column;
+      align-items:center;
+      justify-content:flex-start;
+    }
+
+    #container {
+      position:relative;
+      width:100vw;
+      height:100vh;
+      overflow:hidden;
+    }
+
+    #videoElement {
+      position:absolute;
+      inset:0;
+      width:100%;
+      height:100%;
+      object-fit:cover;
+      filter:blur(3px) brightness(0.8);
+    }
+
+    #canvas {
+      position:absolute;
+      inset:0;
+    }
+
+    #status {
+      position:absolute;
+      bottom:20px;
+      left:50%;
+      transform:translateX(-50%);
+      padding:10px 18px;
+      background:rgba(0,0,0,0.4);
+      backdrop-filter:blur(10px);
+      color:#fff;
+      font-size:16px;
+      border-radius:12px;
+    }
+
+    #win {
+      position:absolute;
+      top:20px;
+      left:50%;
+      transform:translateX(-50%);
+      font-size:26px;
+      font-weight:700;
+      color:#4ade80;
+      visibility:hidden;
+      text-shadow:0 0 20px #000;
+    }
+  </style>
+
+</head>
+
+<body>
+
+<div id="container">
+  <video id="videoElement" autoplay playsinline></video>
+  <canvas id="canvas"></canvas>
+</div>
+
+<div id="status">Loading 4K landscape…</div>
+<div id="win">Puzzle Completed! 🎉</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+
+<script>
+
+const video=document.getElementById("videoElement");
+const canvas=document.getElementById("canvas");
+const ctx=canvas.getContext("2d");
+const statusEl=document.getElementById("status");
+const winEl=document.getElementById("win");
+
+let smoothX=null,smoothY=null;
+const SMOOTH=0.25;
+
+const ROWS=5, COLS=5, SNAP=40;
+let pieces=[];
+let grabbed=null;
+let wasPinching=false;
+
+let img=new Image();
+img.crossOrigin="anonymous";
+img.src='https://images.indianexpress.com/2024/02/indian-rapper.jpg'; 
+
+let imageLoaded=false, piecesReady=false;
+
+img.onload=()=>{
+  imageLoaded=true;
+  statusEl.textContent="4K Image Loaded – Initializing Camera…";
+};
+
+function resizeCanvas(){
+  canvas.width=window.innerWidth;
+  canvas.height=window.innerHeight;
+}
+resizeCanvas();
+window.onresize=resizeCanvas;
+
+function initPieces(W,H){
+  pieces=[];
+  const size=Math.min(W*0.9, H*0.9);
+  const pw=size/COLS, ph=size/ROWS;
+  const gridX=(W-size)/2, gridY=(H-size)/2;
+
+  const sw=img.width/COLS, sh=img.height/ROWS;
+
+  for(let r=0;r<ROWS;r++){
+    for(let c=0;c<COLS;c++){
+      const targetX=gridX+c*pw;
+      const targetY=gridY+r*ph;
+
+const autoLock = Math.random() < 0.85;  // 85% pieces already placed
+
+      pieces.push({
+        r,c,w:pw,h:ph,
+        srcX:c*sw, srcY:r*sh, srcW:sw, srcH:sh,
+        targetX,targetY,
+        locked:autoLock,
+        x:autoLock?targetX:Math.random()*(W-pw-60)+30,
+        y:autoLock?targetY:(H*0.75+Math.random()*120)
+      });
+    }
+  }
+
+  piecesReady=true;
+}
+
+function drawGrid(){
+  pieces.forEach(p=>{
+    ctx.save();
+    ctx.setLineDash([5,4]);
+    ctx.strokeStyle="rgba(255,255,255,0.15)";
+    ctx.lineWidth=1.2;
+    ctx.strokeRect(p.targetX,p.targetY,p.w,p.h);
+    ctx.restore();
+  });
+}
+
+function drawPieces(){
+  pieces.forEach(p=>{
+    if(p.locked)
+      ctx.drawImage(img,p.srcX,p.srcY,p.srcW,p.srcH,p.targetX,p.targetY,p.w,p.h);
+    else
+      ctx.drawImage(img,p.srcX,p.srcY,p.srcW,p.srcH,p.x,p.y,p.w,p.h);
+
+    ctx.strokeStyle=p.locked?"#4ade80":"#fff";
+    ctx.lineWidth=p.locked?2:1.5;
+    ctx.strokeRect(p.locked?p.targetX:p.x,p.locked?p.targetY:p.y,p.w,p.h);
+  });
+}
+
+function inside(p,x,y){
+  return x>=p.x && x<=p.x+p.w && y>=p.y && y<=p.y+p.h;
+}
+
+function checkWin(){
+  if(pieces.every(p=>p.locked)){
+    winEl.style.visibility="visible";
+    statusEl.textContent="Beast mode cleared! 🔥";
+  }
+}
+
+function onResults(res){
+  const W=canvas.width,H=canvas.height;
+
+  ctx.clearRect(0,0,W,H);
+  ctx.drawImage(res.image,0,0,W,H);
+
+  if(imageLoaded && !piecesReady){
+    initPieces(W,H);
+    statusEl.textContent="Pinch to grab pieces and assemble the puzzle!";
+  }
+
+  if(piecesReady) drawGrid();
+
+  if(res.multiHandLandmarks?.length){
+    const hand=res.multiHandLandmarks[0];
+
+    // ⬅️ draw full hand skeleton
+    drawConnectors(ctx, hand, HAND_CONNECTIONS, { color:"#38bdf8", lineWidth:3 });
+    drawLandmarks(ctx, hand, { color:"#fdfdfd", radius:4 });
+
+    let x = hand[8].x * W;
+    let y = hand[8].y * H;
+
+    if(smoothX==null){ smoothX=x; smoothY=y; }
+    else{
+      smoothX = smoothX * 0.8 + x * 0.2;
+smoothY = smoothY * 0.8 + y * 0.2;
+
+    }
+
+    x=smoothX; y=smoothY;
+
+    const pinch = Math.hypot(
+      x - hand[4].x*W,
+      y - hand[4].y*H
+    ) < 45;
+
+    if(pinch && !wasPinching){
+      const hit=pieces.find(p=>!p.locked && inside(p,x,y));
+      if(hit) grabbed=hit;
+    }
+
+    if(!pinch && wasPinching && grabbed){
+      const cx=grabbed.x+grabbed.w/2;
+      const cy=grabbed.y+grabbed.h/2;
+      const tcx=grabbed.targetX+grabbed.w/2;
+      const tcy=grabbed.targetY+grabbed.h/2;
+
+      if(Math.hypot(cx-tcx,cy-tcy)<SNAP){
+        grabbed.x=grabbed.targetX;
+        grabbed.y=grabbed.targetY;
+        grabbed.locked=true;
+        checkWin();
+      }
+      grabbed=null;
+    }
+
+ if (pinch && grabbed && !grabbed.locked) {
+    // target position where the piece should go
+    const targetX = x - grabbed.w / 2;
+    const targetY = y - grabbed.h / 2;
+
+    // smooth motion (lag-free)
+    grabbed.x += (targetX - grabbed.x) * 0.35;
+    grabbed.y += (targetY - grabbed.y) * 0.35;
+}
+
+
+    wasPinching=pinch;
+
+    if(winEl.style.visibility==="hidden")
+      statusEl.textContent= grabbed ? "Holding piece…" : "Align pieces to complete the landscape.";
+  }
+
+  if(piecesReady) drawPieces();
+}
+
+const hands=new Hands({ locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+hands.setOptions({
+  maxNumHands:1,
+  modelComplexity:1,
+  minDetectionConfidence:0.7,
+  minTrackingConfidence:0.7
+});
+hands.onResults(onResults);
+
+(async function init(){
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({video:true});
+    video.srcObject=stream;
+
+    const cam=new Camera(video,{
+      onFrame:async()=>await hands.send({image:video}),
+      width:1280,height:720
+    });
+
+    cam.start();
+
+    statusEl.textContent="Camera started – solve the puzzle!";
+  } catch {
+    statusEl.textContent="Camera permission denied.";
+  }
+})();
+</script>
+
+</body>
+</html>
